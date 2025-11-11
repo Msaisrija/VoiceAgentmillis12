@@ -387,16 +387,7 @@ import httpx
 import json
 import os
 from dotenv import load_dotenv
-import pymysql
-from pymysql import cursors
-from typing import Dict, List, Optional, Any
-from openai import OpenAI
-import sqlparse
-from sqlparse.sql import IdentifierList, Identifier, Where
-from sqlparse.tokens import Keyword, DML
-import datetime
-import decimal
-import re
+from typing import Optional, Dict, Any
 
 load_dotenv()
 
@@ -433,9 +424,30 @@ class CallStatusRequest(BaseModel):
     call_id: str
 
 class DatabaseQueryRequest(BaseModel):
-    query: str
+    query: Optional[str] = ""
     phone: Optional[str] = None
     session_id: str
+
+
+def format_user_details(user: Dict[str, Any]) -> str:
+    """Generate a consistent customer summary."""
+    if not user:
+        return "Account verified successfully."
+
+    data = user.get("data", {})
+    name = data.get("name") or data.get("full_name") or data.get("customer_name")
+    email = data.get("email") or data.get("customer_email")
+    phone = data.get("phone") or data.get("mobile") or user.get("normalized_phone")
+
+    parts = []
+    if name:
+        parts.append(f"Name: {name}")
+    if email:
+        parts.append(f"Email: {email}")
+    if phone:
+        parts.append(f"Phone: {phone}")
+
+    return ", ".join(parts) if parts else "Account verified successfully."
 
 @app.get("/config")
 async def get_config():
@@ -672,14 +684,27 @@ async def query_database_endpoint(request: DatabaseQueryRequest):
     """
     try:
         conv_id = request.session_id
+        print(
+            "[QueryDatabase] Incoming request",
+            {
+                "session_id": conv_id,
+                "phone": request.phone,
+                "query": request.query,
+            },
+        )
         session = sql_server.session_manager.get_session(conv_id)
 
         # If no session exists, validate user first
         if not session:
+            session_user = None
             if not request.phone:
                 return JSONResponse(
                     status_code=400,
-                    content={"answer": "Please provide your phone number to continue."}
+                    content={
+                        "success": False,
+                        "status": "error",
+                        "answer": "Please provide your phone number to continue."
+                    }
                 )
             
             # Validate using phone number
@@ -687,35 +712,82 @@ async def query_database_endpoint(request: DatabaseQueryRequest):
             if not user:
                 return JSONResponse(
                     status_code=400,
-                    content={"answer": "Invalid phone number. Please try again."}
+                    content={
+                        "success": False,
+                        "status": "error",
+                        "answer": "Invalid phone number. Please try again."
+                    }
                 )
             
             # Create session with validated user
             sql_server.session_manager.create_session(conv_id, user)
             # Set validated user for query processing
             sql_server.validator.validated_user = user
+            session_user = user
         else:
             # Restore validated user from existing session
             sql_server.validator.validated_user = session
+            session_user = session
         
         # Process the query (validation is done, session exists)
         # If query is empty or just whitespace, return error
-        if not request.query or not request.query.strip():
+        query_text = (request.query or "").strip()
+        if not query_text:
+            details = format_user_details(session_user if session_user else {})
             return JSONResponse(
-                status_code=400,
-                content={"answer": "Please provide a query."}
+                status_code=200,
+                content={
+                    "success": True,
+                    "status": "success",
+                    "answer": details,
+                    "count": 1 if details else 0,
+                    "sql": None
+                }
             )
-        
-        response = sql_server.handle_query(request.query.strip())
+
+        normalized_query = query_text.lower()
+        if normalized_query.startswith(("update", "insert", "delete", "alter", "drop")):
+            print("[QueryDatabase] Write operation detected; legacy endpoint is read-only.")
+
+        response = sql_server.handle_query(query_text)
+        print(
+            "[QueryDatabase] Response",
+            {
+                "session_id": conv_id,
+                "answer": response.get("answer"),
+                "message": response.get("message"),
+            },
+        )
+        success = response.get("status") == "success"
+        answer = response.get('answer', response.get('message', 'Error'))
+
+        if success and answer and "phone number is" in answer.lower():
+            session_user = sql_server.validator.validated_user
+            enriched_answer = format_user_details(session_user if session_user else {})
+            if enriched_answer:
+                answer = enriched_answer
+
         return JSONResponse(
             status_code=200,
-            content={"answer": response.get('answer', response.get('message', 'Error'))}
+            content={
+                "success": success,
+                "status": response.get("status", "error"),
+                "answer": answer,
+                "count": response.get("count"),
+                "sql": response.get("sql")
+            }
         )
     except Exception as e:
+        print("[QueryDatabase] Error", {"session_id": request.session_id, "error": str(e)})
         return JSONResponse(
             status_code=500,
-            content={"answer": f"Error processing query: {str(e)}"}
+            content={
+                "success": False,
+                "status": "error",
+                "answer": f"Error processing query: {str(e)}"
+            }
         )
+
 
 if __name__ == "__main__":
     import uvicorn

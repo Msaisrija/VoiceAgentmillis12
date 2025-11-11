@@ -1,0 +1,21 @@
+# Core dependencies
+fastapi
+uvicorn[standard]
+python-dotenv
+httpx
+pydantic
+
+# Database
+sqlalchemy
+pymysql
+
+# AI
+openai
+
+# Utilities
+python-dateutil
+sqlparse
+
+# SQL MCP Server dependencies (if using sqltool.py)
+# Already covered above
+
