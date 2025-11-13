@@ -13,7 +13,7 @@ AGENT_ID = os.getenv("AGENT_ID")
 FROM_PHONE = os.getenv("FROM_PHONE")
 FROM_PHONE_US = os.getenv("FROM_PHONE_US")
 FROM_PHONE_IN = os.getenv("FROM_PHONE_IN")
-
+# qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 # Database Configuration
 DB_HOST = os.getenv('DB_HOST')
 DB_PORT = os.getenv('DB_PORT', '3306')
